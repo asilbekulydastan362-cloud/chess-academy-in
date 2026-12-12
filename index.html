@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Шахматы">
+  <title>Шахматная Академия</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <style>
+    :root{--bg:#0f172a;--card:#1e293b;--text:#f8fafc;--accent:#38bdf8;--light:#e2e8f0;--dark:#64748b;--highlight:rgba(56,189,248,.6)}
+    *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    body{background:var(--bg);color:var(--text);display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;padding:env(safe-area-inset-top) 12px calc(20px + env(safe-area-inset-bottom));user-select:none;-webkit-user-select:none}
+    header{width:100%;max-width:480px;text-align:center;padding:16px 0}
+    h1{font-size:1.3rem;color:var(--accent)}
+    .tabs{display:flex;gap:6px;width:100%;max-width:480px;background:var(--card);padding:6px;border-radius:12px;margin-bottom:14px}
+    .tab{flex:1;padding:10px 4px;border:0;border-radius:8px;background:transparent;color:#94a3b8;font-weight:600;font-size:.86rem}
+    .tab.active{background:var(--accent);color:#0f172a}
+    .panel{width:100%;max-width:480px;background:var(--card);padding:12px;border-radius:12px;margin-bottom:12px;text-align:center}
+    .status{font-size:1rem;font-weight:700;margin-bottom:5px}.sub-status{font-size:.85rem;color:#cbd5e1;line-height:1.4}
+    .lesson-nav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px}
+    .board{display:grid;grid-template-columns:repeat(8,1fr);width:min(100%,460px);aspect-ratio:1;border:4px solid #334155;border-radius:8px;overflow:hidden;transition:transform .35s}
+    .board.flipped{transform:rotate(180deg)}
+    .sq{display:flex;align-items:center;justify-content:center;font-size:clamp(27px,9vw,46px);position:relative;aspect-ratio:1;touch-action:manipulation}
+    .board.flipped .sq span{transform:rotate(180deg)}
+    .sq.light{background:var(--light);color:#0f172a}.sq.dark{background:var(--dark);color:#0f172a}
+    .sq.selected{background:var(--highlight)!important}
+    .sq.valid:after{content:"";width:25%;height:25%;border-radius:50%;background:rgba(22,163,74,.8);position:absolute}
+    .sq.capture:after{content:"";position:absolute;inset:5%;border:4px solid rgba(22,163,74,.8);border-radius:50%}
+    .piece-w{color:white;text-shadow:0 2px 3px #000b}.piece-b{color:#101827;text-shadow:0 1px 1px #fff8}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;max-width:480px;margin-top:14px}
+    button.btn{padding:10px 14px;border:0;border-radius:10px;background:#334155;color:var(--text);font-weight:600;font-size:.9rem}
+    button.btn.primary{background:var(--accent);color:#0f172a}
+    button:focus-visible{outline:3px solid white;outline-offset:2px}
+    .hint{font-size:.78rem;color:#94a3b8;text-align:center;margin-top:12px;max-width:460px;line-height:1.4}
+  </style>
+</head>
+<body>
+<header><h1>♞ Шахматная Академия</h1></header>
+<div class="tabs">
+  <button class="tab active" data-mode="learn">Обучение</button>
+  <button class="tab" data-mode="pvp">На двоих</button>
+  <button class="tab" data-mode="bot">Против ИИ</button>
+</div>
+<section class="panel" aria-live="polite">
+  <div class="status" id="status">Урок 1: Ход конём</div>
+  <div class="sub-status" id="subStatus"></div>
+  <div class="lesson-nav" id="lessonNav">
+    <button class="btn" id="prevLesson">← Назад</button>
+    <span id="lessonCounter" style="font-size:.85rem;color:#94a3b8">1 / 4</span>
+    <button class="btn primary" id="nextLesson">Дальше →</button>
+  </div>
+</section>
+<div class="board" id="board" role="group" aria-label="Шахматная доска"></div>
+<div class="controls">
+  <button class="btn" id="resetBtn">Сбросить</button>
+  <button class="btn" id="flipBtn" style="display:none">Автоповорот: ВКЛ</button>
+</div>
+<p class="hint">Нажми на фигуру, затем на поле назначения. В режиме «Против ИИ» играй белыми.</p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  if (typeof Chess === "undefined") {
+    $("status").textContent = "Не удалось загрузить шахматную библиотеку";
+    $("subStatus").textContent = "Для первого запуска нужен интернет. Обнови страницу и попробуй снова.";
+    return;
+  }
+
+  const game = new Chess();
+  let mode = "learn", selectedSq = null, validMoves = [], autoFlip = true, lessonIndex = 0, botThinking = false;
+
+  const symbols = {p:"♟",r:"♜",n:"♞",b:"♝",q:"♛",k:"♚",P:"♙",R:"♖",N:"♘",B:"♗",Q:"♕",K:"♔"};
+  const lessons = [
+    {title:"Урок 1: Ход конём",desc:"Конь ходит буквой «Г». Переместите белого коня с g1 на f3.",fen:"4k3/8/8/8/8/8/8/4K1N1 w - - 0 1",goal:"Nf3"},
+    {title:"Урок 2: Взятие слоном",desc:"Слон ходит по диагонали. Заберите чёрную ладью на a8.",fen:"r3k3/8/8/8/4B3/8/8/4K3 w - - 0 1",goal:"Bxa8"},
+    {title:"Урок 3: Детский мат",desc:"Поставьте мат ходом ферзя на f7. Подсказка: ферзь идёт с h5 на f7.",fen:"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4",goal:"Qxf7#"},
+    {title:"Урок 4: Мат ладьёй",desc:"Поставьте мат ладьёй: переместите её с e1 на e8.",fen:"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1",goal:"Re8#"}
+  ];
+
+  function setMessage(title, desc) { $("status").textContent = title; $("subStatus").textContent = desc; }
+  function setMode(newMode) {
+    mode = newMode;
+    document.querySelectorAll(".tab").forEach(btn => btn.classList.toggle("active", btn.dataset.mode === mode));
+    $("lessonNav").style.display = mode === "learn" ? "flex" : "none";
+    $("flipBtn").style.display = mode === "pvp" ? "inline-block" : "none";
+    $("board").classList.remove("flipped");
+    resetCurrent();
+  }
+  function resetCurrent() {
+    selectedSq = null; validMoves = []; botThinking = false;
+    if (mode === "learn") {
+      game.load(lessons[lessonIndex].fen);
+      $("lessonCounter").textContent = `${lessonIndex+1} / ${lessons.length}`;
+      setMessage(lessons[lessonIndex].title, lessons[lessonIndex].desc);
+    } else {
+      game.reset();
+      setMessage(mode === "pvp" ? "Игра на двоих" : "Игра против ИИ", "Ход белых");
+    }
+    renderBoard();
+  }
+  function renderBoard() {
+    const el = $("board"); el.innerHTML = "";
+    const board = game.board();
+    for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+      const sq = String.fromCharCode(97+c)+(8-r), cell = document.createElement("button");
+      cell.type = "button"; cell.className = "sq "+((r+c)%2===0?"light":"dark");
+      cell.setAttribute("aria-label", sq);
+      if (selectedSq===sq) cell.classList.add("selected");
+      if (validMoves.includes(sq)) {
+        const target = game.get(sq);
+        cell.classList.add(target ? "capture" : "valid");
+      }
+      const piece = board[r][c];
+      if (piece) {
+        const span = document.createElement("span");
+        span.textContent = symbols[piece.color==="w" ? piece.type.toUpperCase() : piece.type];
+        span.className = piece.color==="w" ? "piece-w" : "piece-b";
+        cell.appendChild(span);
+      }
+      cell.addEventListener("click", () => onSquareClick(sq));
+      el.appendChild(cell);
+    }
+  }
+  function onSquareClick(sq) {
+    if (game.game_over() || botThinking || (mode==="bot" && game.turn()==="b")) return;
+    if (selectedSq) {
+      const move = game.move({from:selectedSq,to:sq,promotion:"q"});
+      if (move) {
+        selectedSq=null; validMoves=[]; afterMove(move); return;
+      }
+    }
+    const piece=game.get(sq);
+    if (piece && piece.color===game.turn()) {
+      selectedSq=sq;
+      validMoves=game.moves({square:sq,verbose:true}).map(m=>m.to);
+    } else { selectedSq=null; validMoves=[]; }
+    renderBoard();
+  }
+  function afterMove(move) {
+    renderBoard();
+    if (mode==="learn") {
+      const lesson=lessons[lessonIndex];
+      if (move.san===lesson.goal) {
+        setMessage("✅ Отлично! Задание выполнено","Нажмите «Дальше», чтобы перейти к следующему уроку.");
+      } else {
+        setMessage("Попробуйте другой ход","Это легальный ход, но для задания нужен другой. Попробуйте ещё раз.");
+        setTimeout(()=>{game.undo();renderBoard();},650);
+      }
+      return;
+    }
+    updateGameStatus();
+    if (mode==="pvp" && autoFlip && !game.game_over()) {
+      setTimeout(()=> $("board").classList.toggle("flipped",game.turn()==="b"),180);
+    }
+    if (mode==="bot" && !game.game_over()) {
+      botThinking=true;
+      setTimeout(makeBotMove,350);
+    }
+  }
+  function updateGameStatus() {
+    if (game.in_checkmate()) { setMessage("Мат!", game.turn()==="w" ? "Чёрные победили." : "Белые победили."); return; }
+    if (game.in_draw()) { setMessage("Ничья", "Партия завершена."); return; }
+    if (game.in_check()) { setMessage("Шах!", game.turn()==="w" ? "Ход белых — король под шахом." : "Ход чёрных — король под шахом."); return; }
+    setMessage("Ход "+(game.turn()==="w"?"белых":"чёрных"), mode==="bot" && game.turn()==="b" ? "ИИ выбирает ход…" : "Выберите фигуру.");
+  }
+  function makeBotMove() {
+    if (mode!=="bot" || game.game_over()) { botThinking=false; return; }
+    const moves=game.moves({verbose:true});
+    if (!moves.length) { botThinking=false; updateGameStatus(); return; }
+    // Небольшой простой ИИ: предпочитает мат, шахи и взятия; иначе выбирает легальный ход.
+    const scored=moves.map(m=>{
+      let score=Math.random()*2;
+      if (m.captured) score += ({p:1,n:3,b:3,r:5,q:9}[m.captured]||0)*1.8;
+      if (m.san.includes("+")) score+=2;
+      if (m.san.includes("#")) score+=1000;
+      return {m,score};
+    }).sort((a,b)=>b.score-a.score);
+    const move=game.move(scored[0].m);
+    botThinking=false;
+    afterMove(move);
+  }
+  $("prevLesson").addEventListener("click",()=>{lessonIndex=(lessonIndex-1+lessons.length)%lessons.length;resetCurrent();});
+  $("nextLesson").addEventListener("click",()=>{lessonIndex=(lessonIndex+1)%lessons.length;resetCurrent();});
+  $("resetBtn").addEventListener("click",resetCurrent);
+  $("flipBtn").addEventListener("click",()=>{
+    autoFlip=!autoFlip;
+    $("flipBtn").textContent="Автоповорот: "+(autoFlip?"ВКЛ":"ВЫКЛ");
+    if (!autoFlip) $("board").classList.remove("flipped");
+  });
+  document.querySelectorAll(".tab").forEach(btn=>btn.addEventListener("click",()=>setMode(btn.dataset.mode)));
+  resetCurrent();
+
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+  }
+})();
+</script>
+</body>
+</html>
